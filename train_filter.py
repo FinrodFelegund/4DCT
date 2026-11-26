@@ -6,14 +6,14 @@ import importlib
 import torch
 import wandb
 from torch.utils.data import DataLoader
-from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 from torchvision.utils import make_grid
 from tqdm import tqdm
 
 from data.dataset import CTTrainDataset, CTValidationDataset
-from utils.processing import interior
 from models.model import Model
 from models.base import DenoisingModel
+from utils.processing import interior
+from utils.metrics import DenoisingMetrics
 
 warnings.filterwarnings('ignore', category=DeprecationWarning)
 
@@ -76,7 +76,14 @@ def build_model(config: Dict, device):
     model = Model(config['model']['stages']).to(device)
     optimizer = build_optimizer(model, config.get('optimizer'))
 
-    if not config.get('resume', False):
+    if not config.get('resume', False) and not config.get('pretrained_mlp', False):
+        return model, optimizer
+
+    if config.get('pretrained_mlp', False):
+        path = find_checkpoint(config.get('parameter_dir'), config.get('pretrained_mlp'))
+        state = torch.load(path, map_location=device)
+        model.load_state_dict(state['model'], strict=False)
+        print(f'using pretrained MLP weights')
         return model, optimizer
 
     path = find_checkpoint(config.get('parameter_dir', ''), config.get('resume_from', '') or config.get('name'))
@@ -118,42 +125,26 @@ def preview_grid(model, validation_dataset, device, crop=192):
     grid_soft = make_grid(to_display(panel, lo=SOFT_LO, hi=SOFT_HI), nrow=3, normalize=False, pad_value=1.0)
     return (grid_lung * 255).round().to(torch.uint8).cpu(), (grid_soft * 255).round().to(torch.uint8).cpu()
 
-def validate(model, dataloader, dataset, criterion, psnr_metric, ssim_metric, device, amp_dtype, epoch, epochs, margin, chunk=8):
+def validate(model, dataloader, dataset, metrics, device, amp_dtype, epoch, epochs, margin, chunk=8):
     model.eval()
-    psnr_metric.reset()
-    ssim_metric.reset()
-    val_loss, n_scans, grid_lung, grid_soft = 0.0, 0, None, None
+    metrics.reset()
+    grid_lung = grid_soft = None
     pbar = tqdm(dataloader, desc=f'Epoch {epoch + 1}/{epochs} [VALIDATION]')
 
     with torch.no_grad():
         for i, (clean, noisy) in enumerate(pbar):
-            scan_loss, scan_crops = 0.0, 0
             for c, n in zip(clean.split(chunk), noisy.split(chunk)):
+                c, n = c.to(device), n.to(device)
                 with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-                    c, n = interior(c.to(device), margin), n.to(device)
-                    prediction = interior(model(n), margin)
+                    prediction = model(n)
+                metrics.update(interior(prediction, margin), interior(c, margin), interior(n, margin))
 
-                    scan_loss += criterion(prediction, c).item() * c.shape[0]
-                    scan_crops += c.shape[0]
-                    psnr_metric.update(prediction, c)
-
-                    B, C, T, D, H, W = prediction.shape
-                    ssim_metric.update(prediction.reshape(B * T * D, C, H, W),
-                                    c.reshape(B * T * D, C, H, W))
-                    
-                del c, n, prediction
-            val_loss += scan_loss / scan_crops
-            n_scans += 1
-            pbar.set_postfix(Image=i + 1, Patches=scan_crops)
-
-            if grid_lung is None and grid_soft is None:
+            pbar.set_postfix(Image=i + 1)
+            if grid_lung is None:
                 grid_lung, grid_soft = preview_grid(model, dataset, device)
 
     model.train()
-    return (val_loss / max(n_scans, 1),
-            psnr_metric.compute().item(),
-            ssim_metric.compute().item(),
-            grid_lung, grid_soft)
+    return metrics.compute(), grid_lung, grid_soft
 
 
 def train(config: Dict):
@@ -173,6 +164,7 @@ def train(config: Dict):
     dataframe = CTTrainDataset.generate_dataframe(config['train_data'])
     dataframe = dataframe.sample(frac=1.0, random_state=config.get('split_seed', 0))
     n_train = int(config.get('num_train_scans', 30))
+    huber_delta_hu = config.get('huber_delta_hu', 50.0)
 
     train_dataset = CTTrainDataset(dataframe=dataframe.iloc[:n_train],
                                    transforms=CTTrainDataset.get_train_transforms(**transform_params))
@@ -192,9 +184,8 @@ def train(config: Dict):
 
 
 
-    criterion = torch.nn.HuberLoss().to(device)
-    psnr_metric = PeakSignalNoiseRatio(data_range=1.0).to(device)
-    ssim_metric = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
+    criterion = torch.nn.HuberLoss(delta=huber_delta_hu / 4024.0).to(device)
+    metrics = DenoisingMetrics()
 
     reg_weight = config.get('reg_weight', 0.0)
     clip_norm = config.get('clip_grad_norm', 1.0)
@@ -249,18 +240,20 @@ def train(config: Dict):
         if epoch % validate_every and epoch != epochs - 1:
             continue
 
-        val_loss, val_psnr, val_ssim, grid_lung, grid_soft = validate(
-            model, validation_dataloader, validation_dataset, criterion,
-            psnr_metric, ssim_metric, device, amp_dtype, epoch, epochs, margin
+        results, grid_lung, grid_soft = validate(
+            model, validation_dataloader, validation_dataset, metrics,
+            device, amp_dtype, epoch, epochs, margin
         )
+        val_loss = results['rmse_pred']
 
-        wandb.log({'Validation/Loss': val_loss, 'Validation/psnr': val_psnr,
-                   'Validation/ssim': val_ssim, 'Validation/Epoch': epoch + 1,
+        wandb.log({**{f'Validation/{k}': v for k, v in results.items()},
+                   'Validation/Epoch': epoch + 1,
                    'Validation/Lung': wandb.Image(grid_lung, caption=f'Epoch {epoch + 1} | Lung Window'),
                    'Validation/SoftTissue': wandb.Image(grid_soft, caption=f'Epoch {epoch + 1} | Soft Tissue Window')})
-        
-        print(f'\nEpoch {epoch + 1}: val loss {val_loss:.6f} | '
-              f'PSNR {val_psnr:.6f} | SSIM {val_ssim:.6f}')
+
+        print(f'\nEpoch {epoch + 1}: RMSE {results["rmse_pred"]:.1f} HU (noisy {results["rmse_noisy"]:.1f}) | '
+              f'bias {results["bias_pred"]:+.1f} HU | PSNR {results["psnr_pred"]:.2f} (noisy {results["psnr_noisy"]:.2f}) | '
+              f'SSIM {results["ssim_pred"]:.4f} (noisy {results["ssim_noisy"]:.4f})')
 
         if val_loss < best_loss:
             best_loss = val_loss

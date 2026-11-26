@@ -5,7 +5,9 @@ import yaml
 
 from data.dataset import cacheDataSet
 from data.test import test
-from train import train
+from evaluate import evaluate
+from train_filter import train as train_filter
+from train_25d import train as train_25d
 
 def parse_arguments():
     parser = argparse.ArgumentParser('')
@@ -14,6 +16,7 @@ def parse_arguments():
     parser.add_argument('--cache', action='store_true')
     parser.add_argument('--inference', action='store_true')
     parser.add_argument('-f', required=False, type=os.path.abspath, help='Path to a config .yml file')
+    parser.add_argument('--evaluate', action='store_true')
     return parser.parse_args()
 
 def main():
@@ -25,12 +28,22 @@ def main():
             raise RuntimeError('No path to config file provided')
         with open(args.f, 'r') as handle:
             config = yaml.full_load(handle)
+
+        model_type = config.get('model_type', None)
         print(f'Training {config["name"]}')
-        train(config)
+        if model_type == 'Filter':
+            train_filter(config)
+        elif model_type == 'Slice':
+            train_25d(config)
+        else:
+            raise NotImplementedError('Specified model type not available')
     elif args.inference:
         pass
     elif args.cache:
         cacheDataSet()
+    elif args.evaluate:
+        with open(args.f, 'r') as handle:
+            evaluate(yaml.full_load(handle))
     else:
         raise RuntimeError('No known argument provided')
 

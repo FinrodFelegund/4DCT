@@ -17,7 +17,7 @@ __constant__ int cHalfWindowSizes[4];
 __constant__ int cPadT;
 
 template<typename scalar_t, int H, int L, int ACT>
-__global__ void BilateralFilterCudakernelForward(const scalar_t* __restrict__ inputTensor,
+__global__ void BilateralFilterCudaKernelEmbeddingForward(const scalar_t* __restrict__ inputTensor,
                                                  scalar_t* outputTensor,
                                                  scalar_t* outputWeightsTensor,
                                                  const scalar_t* __restrict__ kernel,
@@ -29,10 +29,10 @@ __global__ void BilateralFilterCudakernelForward(const scalar_t* __restrict__ in
     scalar_t* sParams = reinterpret_cast<scalar_t*>(smemRaw);
     scalar_t* sParamsKernel = sParams;
     scalar_t* sParamsEmbedding = sParams + nParamsKernel;
-    for(int i = threadidx.x; i < nParamsKernel; i += blockDim.x){
+    for(int i = threadIdx.x; i < nParamsKernel; i += blockDim.x){
         sParamsKernel[i] = kernel[i];
     }
-    for(int i = 0; i < nParamsEmbedding; i += blockDim.x){
+    for(int i = threadIdx.x; i < nParamsEmbedding; i += blockDim.x){
         sParamsEmbedding[i] = embedding[i];
     }
     __syncthreads();
@@ -58,31 +58,31 @@ __global__ void BilateralFilterCudakernelForward(const scalar_t* __restrict__ in
 
     const scalar_t homeValue = inputTensor[homeIdx];
 
-    int kernelOffsets[4] = { (scalar_t) 0};
+    int kernelOffsets[4] = { 0};
     kernelOffsets[0] = cKernelSizes[1] * cKernelSizes[2] * cKernelSizes[3];
-    kernelOffsets[1] = ckernelSizes[2] * cKernelSizes[3];
+    kernelOffsets[1] = cKernelSizes[2] * cKernelSizes[3];
     kernelOffsets[2] = cKernelSizes[3];
-    kernelOffsets[3] = (scalar_t)1;
+    kernelOffsets[3] = 1;
 
-    scalar_t homepart[H];
+    const Embedding<scalar_t, H, L, ACT> network(sParamsEmbedding);
+    scalar_t homePart[H];
     embeddingHome<scalar_t, H, L, ACT>(network, homeValue, homePart);
     scalar_t valueSum = 0, weightSum = 0;
 
-    const Embedding<scalar_t, H, L, ACT> network(sParamsEmebdding);
     
-    for(int kernelT = 0; kernelT < ckernelSizes[0]; kernelT++){
-        const int neighbourT = homeT + kernelT - calfWindowSizes[0];
+    for(int kernelT = 0; kernelT < cKernelSizes[0]; kernelT++){
+        const int neighbourT = homeT + kernelT - cHalfWindowSizes[0];
         if(neighbourT < 0 || neighbourT >= cSizes[0]){
             continue;
         }
 
-        for(int kernelX = 0; kernelX < ckernelSizes[1]; kernelX++){
+        for(int kernelX = 0; kernelX < cKernelSizes[1]; kernelX++){
             const int neighbourX = homeX + kernelX - cHalfWindowSizes[1];
             if(neighbourX < 0 || neighbourX >= cSizes[1]){
                 continue;
             }
 
-            for(int kernelY = 0; kernelY < cHalfWindowSizes[2]; kernelY++){
+            for(int kernelY = 0; kernelY < cKernelSizes[2]; kernelY++){
                 const int neighbourY = homeY + kernelY - cHalfWindowSizes[2];
                 if(neighbourY < 0 || neighbourY >= cSizes[2]){
                     continue;
@@ -96,10 +96,10 @@ __global__ void BilateralFilterCudakernelForward(const scalar_t* __restrict__ in
 
                     const int neighbourOffset = neighbourT * cStrides[0] + neighbourX * cStrides[1] + neighbourY * cStrides[2] + neighbourZ;
                     const scalar_t neighbourValue = inputTensor[batchOffset + neighbourOffset];
-                    const int kernelOffset = kernelT * kernelOffsets[0] + kernelX * kernelOffsets[1] + kernelY * kernelOffsets[2] + kernelZ * kernelOffset[3];
+                    const int kernelOffset = kernelT * kernelOffsets[0] + kernelX * kernelOffsets[1] + kernelY * kernelOffsets[2] + kernelZ * kernelOffsets[3];
 
                     scalar_t spatialWeight = sParamsKernel[kernelOffset];
-                    scalar_t colorWeight = embeddingForward<scalar_t, H, W, ACT>(network, homePart, homeValue, neighbourValue);
+                    scalar_t colorWeight = embeddingForward<scalar_t, H, L, ACT>(network, homePart, homeValue, neighbourValue);
                     scalar_t totalWeight = spatialWeight * colorWeight;
 
                     valueSum += totalWeight * neighbourValue;
@@ -119,7 +119,6 @@ template<int C, int D>
 void BilateralFilterForwardFunction(torch::Tensor inputTensor, torch::Tensor outputTensor, torch::Tensor outputWeightsTensor,
                                     torch::Tensor kernel, torch::Tensor embedding,
                                     int hiddenWidth, int hiddenLayers, int pad_t, int act){
-    int x;
     TensorDescription desc = TensorDescription(inputTensor);
     int kernelSizes[4];
     int halfWindowSizes[4];
@@ -143,24 +142,24 @@ void BilateralFilterForwardFunction(torch::Tensor inputTensor, torch::Tensor out
     const int nParamsKernel= (int)kernel.numel();
     const int nParamsEmbedding = (int)embedding.numel();
 
-#define LAUNCH(HW, HL, ACT)
-    case (HW) * 100 + (HL) * 10 + (ACT):
-        BilateralFilterCudaKernelEmbeddingForward<scalar_t, HW, HL, ACT><<<grid, blockSize, smem>>>(
-            inputTensor.data_ptr<scalar_t>(),
-            outputTensor.data_ptr<scalar_t>(),
-            outputWeightsTensor.data_ptr<scalar_t>(),
-            kernel.data_ptr<scalar_t>(),
-            embedding.data_ptr<scalar_t>(),
-            nParamsKernel,
-            nParamsEmbedding);
+#define LAUNCH(HW, HL, ACT)                                                                             \
+    case (HW) * 100 + (HL) * 10 + (ACT):                                                                \
+        BilateralFilterCudaKernelEmbeddingForward<scalar_t, HW, HL, ACT><<<grid, blockSize, smem>>>(    \
+            inputTensor.data_ptr<scalar_t>(),                                                           \
+            outputTensor.data_ptr<scalar_t>(),                                                          \
+            outputWeightsTensor.data_ptr<scalar_t>(),                                                   \
+            kernel.data_ptr<scalar_t>(),                                                                \
+            embedding.data_ptr<scalar_t>(),                                                             \
+            nParamsKernel,                                                                              \
+            nParamsEmbedding);                                                                          \
         break;
 
     AT_DISPATCH_FLOATING_TYPES(
-        inputTensor.scalar_type(), "BilateralFilterCudakernelForward", ([&] {
+        inputTensor.scalar_type(), "BilateralFilterCudaKernelEmbeddingForward", ([&] {
             const size_t smem = (size_t)(nParamsKernel + nParamsEmbedding) * sizeof(scalar_t);
             TORCH_CHECK(smem <= 49152, "kernel and network too large for shared memory (", smem, " bytes)");
 
-            switch(hiddenWidth * 100 + hiddenLength * 10 + ACT){
+            switch(hiddenWidth * 100 + hiddenLayers * 10 + act){
                 LAUNCH(8, 0, 0) LAUNCH(8, 1, 0) LAUNCH(8, 2, 0) LAUNCH(8, 3, 0)
                 LAUNCH(16, 0, 0) LAUNCH(16, 1, 0) LAUNCH(16, 2, 0) LAUNCH(16, 3, 0)
 
@@ -176,9 +175,7 @@ void BilateralFilterForwardFunction(torch::Tensor inputTensor, torch::Tensor out
                 LAUNCH(8, 0, 4) LAUNCH(8, 1, 4) LAUNCH(8, 2, 4) LAUNCH(8, 3, 4)
                 LAUNCH(16, 0, 4) LAUNCH(16, 1, 4) LAUNCH(16, 2, 4) LAUNCH(16, 3, 4)
 
-                LAUNCH(8, 0, 5) LAUNCH(8, 1, 5) LAUNCH(8, 2, 5) LAUNCH(8, 3, 5)
-                LAUNCH(16, 0, 5) LAUNCH(16, 1, 5) LAUNCH(16, 2, 5) LAUNCH(16, 3, 5)
-                default: TORCH_CHECK(false, "unsupported network: width ", hiddenWidth, ", ", hiddenLength, " hidden H x H layers");
+                default: TORCH_CHECK(false, "unsupported network: width ", hiddenWidth, ", ", hiddenLayers, " hidden H x H layers");
             }
         })
     );

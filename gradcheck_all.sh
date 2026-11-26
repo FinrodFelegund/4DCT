@@ -8,7 +8,7 @@ PYTHON="${PYTHON:-python}"
 echo ${PYTHON}
 failed=()
 GPU=3
-PACKAGES=(BilateralFilterNDEmbedding)
+PACKAGES=(BilateralFilterNDKernelEmbedding)
 
 echo "root:   $ROOT"
 echo "python: $PYTHON   gpu: $GPU"

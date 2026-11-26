@@ -109,3 +109,24 @@ def inplane_interior(x: torch.Tensor, margin: Tuple):
     if np.any(np.array(margin) <= 0):
         return x
     return x[..., margin[0]:-margin[0], margin[1]:-margin[1], margin[2]:-margin[2]]
+
+def phase_slice_stack(x: torch.Tensor, num_z: int = 3) -> torch.Tensor:
+    """[B, C, T, D, H, W] gets transformed to [B x T x D, C x T x num_z, H, W]"""
+
+    assert x.dim() == 6, 'Input must be of shape [B, C, T, D, H, W]'
+    assert num_z % 2 == 1, 'Number of neighbouring slices must be odd'
+    B, C, T, D, H, W = x.shape
+    s = num_z // 2
+
+    t_idx = (torch.arange(T)[:, None] + torch.arange(-(T // 2), (T - T // 2))[None, :]) % T
+    d_idx = (torch.arange(D)[:, None] + torch.arange(-s, s + 1)[None, :]).clamp(0, D -1)
+    t_idx, d_idx = t_idx.to(x.device), d_idx.to(x.device)
+
+    out = x[:, :, t_idx]
+    out = out[:, :, :, :, d_idx]
+    out = out.permute(0, 2, 4, 1, 3, 5, 6, 7)
+    return out.reshape(B * T * D, C * T * num_z, H, W)
+
+def target_channel(num_t: int, num_z: int) -> int:
+    return (num_t // 2) * num_z + num_z // 2
+

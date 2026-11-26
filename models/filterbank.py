@@ -40,6 +40,10 @@ def _ndembedding(**kwargs):
     from bilateral_filter_layer_nd_embedding import BilateralFilterNdEmbedding
     return BilateralFilterNdEmbedding(**kwargs)
 
+def _ndkernelembedding(**kwargs):
+    from bilateral_filter_layer_nd_kernel_embedding import BilateralFilterNdKernelEmbedding
+    return BilateralFilterNdKernelEmbedding(**kwargs)
+
 STAGE_BUILDERS = {
     'spatial3d': _spatial3d,
     'temporal4d': _temporal4d,
@@ -50,6 +54,7 @@ STAGE_BUILDERS = {
     'learnable_spt4d': _learnable_spt4d,
     'lut4d': _lut4d,
     'ndembedding': _ndembedding,
+    'ndkernelembedding': _ndkernelembedding,
 }
 
 RANGE_SUFFIXES = ('color_sigma', 'sigma_r')
@@ -102,8 +107,9 @@ class FilterBank(DenoisingModel):
         out = {}
         for name, stage in zip(self.stage_names, self.stages):
             for param_name, param in stage.named_parameters():
-                if param.numel() == 1:
-                    out[f'{name}/{param_name}'] = param.item()
+                if param.numel() != 1 or param_name.startswith('range_net'):
+                    continue
+                out[f'{name}/{param_name}'] = param.item()
 
         return out
 

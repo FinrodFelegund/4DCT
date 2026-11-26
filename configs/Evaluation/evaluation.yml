@@ -1,0 +1,10 @@
+test_data: /home/dpietsch/Data/.cache/Inhouse2Processed_v3
+output_dir: /home/dpietsch/4DCT/evaluation
+save_volumes: false
+edge_slices: 2
+body_threshold_hu: -500
+models:
+  - {name: BFEmb_xyzt_xyzt_xyzt, family: Volume, checkpoint: /home/dpietsch/4DCT/parameters/<file>.pth, chunk_d: 32, overlap: 16}
+  - {name: REDCNN2D,             family: Volume, checkpoint: /home/dpietsch/4DCT/parameters/<file>.pth, chunk_d: 16, overlap: 0}
+  - {name: REDCNN25D_z3_t10,     family: Slice,  checkpoint: /home/dpietsch/4DCT/parameters/<file>.pth, chunk_d: 8,  overlap: 1}
+  - {name: WGAN25D_z3_t10,       family: Slice,  checkpoint: /home/dpietsch/4DCT/parameters/<file>.pth, chunk_d: 8,  overlap: 1}

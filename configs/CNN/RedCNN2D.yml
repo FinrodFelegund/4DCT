@@ -12,7 +12,7 @@ model:
     params: [
       {channels: 96, kernel: [5, 5]}
     ]
-optimizer: 
+optimizer:
   class: Adam
   learning_rates: {lr_network: 1.0e-4}
 scheduler:

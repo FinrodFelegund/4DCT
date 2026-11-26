@@ -3,6 +3,7 @@ from typing import Dict, List
 from models.base import DenoisingModel
 from models.cnn import CNN, MODEL_BUILDERS
 from models.filterbank import FilterBank, STAGE_BUILDERS
+from models.gan import *
 
 def Model(stages: List[Dict]) -> DenoisingModel:
     """Builds the model family the stage types belong to"""

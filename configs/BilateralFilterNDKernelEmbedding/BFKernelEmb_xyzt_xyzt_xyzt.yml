@@ -1,0 +1,28 @@
+name: BFKernelEmb_xyzt-xyzt-xyzt
+train_data: /home/dpietsch/Data/.cache/Inhouse1Processed_v3
+parameter_dir: /home/dpietsch/4DCT/parameters
+epochs: 200
+amp: false
+resume: false
+resume_from:
+pretrained_mlp: BFEmb_xyzt-xyzt-xyzt
+validate_every: 8
+model:
+  stages:
+    - type: ndkernelembedding
+      count: 3
+      params: [
+        {sigma_t: 0.4786, sigma_x: 0.4997, sigma_y: 0.6839, sigma_z: 0.4812, kernel_floor: 1.0e-6, hidden_width: 8, hidden_layers: 3, activation: tanh},
+        {sigma_t: 1.2555, sigma_x: 0.4796, sigma_y: 0.4066, sigma_z: 0.5772, kernel_floor: 1.0e-6, hidden_width: 8, hidden_layers: 3, activation: tanh},
+        {sigma_t: 1.6495, sigma_x: 1.0057, sigma_y: 1.1487, sigma_z: 0.6267, kernel_floor: 1.0e-6, hidden_width: 8, hidden_layers: 3, activation: tanh},
+
+      ]
+
+optimizer:
+  class: Adam
+  learning_rates: {lr_kernel: 0.001, lr_embedding: 0.0001}
+scheduler:
+  class: CosineAnnealingLR
+  params: {eta_min: 1.0e-6, T_max: 200}
+clamp: {}
+crop: {patch_size: [32, 64, 64], margin: [6, 6, 6], num_crops_train: 8, num_crops_validation: 8}

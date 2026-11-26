@@ -1,4 +1,4 @@
-name: BFEmb_xyzt_xyzt_xyzt
+name: BFEmb_xyzt-xyzt-xyzt
 train_data: /home/dpietsch/Data/.cache/Inhouse1Processed_v3
 parameter_dir: /home/dpietsch/4DCT/parameters
 epochs: 200

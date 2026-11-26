@@ -1,6 +1,6 @@
 from torch.utils.data import Dataset
 import pandas as pd
-from typing import List
+from typing import List, Literal
 import torch
 import os
 import numpy as np
@@ -33,6 +33,9 @@ from .CustomTransforms import (
     ForegroundBBox,
     AssertPhasesAligned,
     ApplyHUOffset,
+    Identity,
+    SliceStackResample,
+    SliceStackCenter,
 )
 
 EXCLUDED = {
@@ -111,7 +114,7 @@ class CTTrainDataset(Dataset):
     
     
     @staticmethod
-    def get_train_transforms(num_crops_train=8, patch_size=(32, 64, 64), margin=(8, 8, 8), **kwargs):
+    def get_train_transforms(model_type: Literal['Filter', 'Slice'], num_crops_train=8, patch_size=(32, 64, 64), margin=(8, 8, 8), num_z=3, **kwargs):
         clean_keys = [f'phase_0{i}' for i in range(10)]
         noise_keys = [f'noise_phase_0{i}' for i in range(10)]
         transforms = Compose([
@@ -130,7 +133,8 @@ class CTTrainDataset(Dataset):
             EnsureChannelDimension(keys=['clean', 'noise']),
             EnsureTyped(keys=['clean', 'noise']),
             ForegroundBBox(keys=['clean', 'noise'], min_size=max(patch_size[1:]) + 2 * max(margin[1:])),
-            CropBatchTrain(keys=['clean', 'noise'], num_crops=num_crops_train, patch_size=patch_size, margin=margin)
+            CropBatchTrain(keys=['clean', 'noise'], num_crops=num_crops_train, patch_size=patch_size, margin=margin),
+            Identity(keys=['clean', 'noise']) if model_type == 'Filter' else SliceStackResample(keys=['clean', 'noise'], num_z=num_z)
         ])
 
         return transforms
@@ -225,7 +229,7 @@ class CTValidationDataset(Dataset):
     
     
     @staticmethod
-    def get_validation_transforms(num_crops_validation=8, patch_size=(32, 64, 64), margin=(8, 8, 8), **kwargs):
+    def get_validation_transforms(model_type: Literal['Filter', 'Slice'], num_crops_validation=8, patch_size=(32, 64, 64), margin=(8, 8, 8), num_z=3, **kwargs):
         clean_keys = [f'phase_0{i}' for i in range(10)]
         noise_keys = [f'noise_phase_0{i}' for i in range(10)]
         transforms = Compose([
@@ -248,13 +252,14 @@ class CTValidationDataset(Dataset):
             CropBatchValidation(keys=['clean', 'noise'], 
                                 num_crops_per_dim=num_crops_validation,
                                 patch_size=patch_size,
-                                margin=margin)
+                                margin=margin),
+            Identity(keys=['clean', 'noise']) if model_type == 'Filter' else SliceStackResample(keys=['clean', 'noise'], num_z=num_z),
         ])
 
         return transforms
     
     @staticmethod
-    def get_scan_transforms():
+    def get_scan_transforms(model_type: Literal['Filter', 'Slice'] = 'Filter', num_z=3, **kwargs):
         clean_keys = [f'phase_0{i}' for i in range(10)]
         noise_keys = [f'noise_phase_0{i}' for i in range(10)]
         transforms = Compose([
@@ -274,6 +279,7 @@ class CTValidationDataset(Dataset):
             #EnsureBatchDimension(keys=['clean', 'noise']),
             EnsureTyped(keys=['clean', 'noise']),
             MidSlice(keys=['clean', 'noise']),
+            Identity(keys=['clean', 'noise']) if model_type == 'Filter' else SliceStackCenter(keys=['clean', 'noise'], num_z=num_z)
         ])
 
         return transforms

@@ -179,7 +179,7 @@ __global__ void BilateralFilterCudaKernelBackward(const scalar_t* __restrict__ g
         dL_dsigma_z[home] = (1 / W_k) * (zSum_alpha - O_k * zSum_w) * g_k;
         //atomic cause this home voxel is neighbour voxel in a different thread
         if(computeInputGradient){
-            atomicAdd(&gradientOutputTensor[home], valueSum);
+            atomicAdd(&gradientOutputTensor[home], valueSum); //the scaling factor and gradient of the previous layer is already taken into account when computing derivatives of the MLP
         }
     }
 

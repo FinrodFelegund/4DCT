@@ -12,12 +12,12 @@ def pad_circular_t(x: torch.Tensor, pad_t: int):
 
     T = x.shape[2]
     if pad_t > T:
-        idx = torch.arange(-pad_t, t + pad_t, device=x.device) % T
+        idx = torch.arange(-pad_t, T + pad_t, device=x.device) % T
         return x.index_select(2, idx).contiguous()
 
     return torch.cat([x[:, :, -pad_t:], x, x[:, :, :pad_t]], dim=2).contiguous()
 
-def unpad_circular(x: torch.Tensor, pad_t: int):
+def unpad_circular_t(x: torch.Tensor, pad_t: int):
     if pad_t < 1:
         return x
 
@@ -31,11 +31,13 @@ def temporal_window(sigma_t: float, T: int):
     widest = T if T % 2 else T - 1
     return min(window, widest)
 
-def gaussian_1d(sigma, window_size, dtype=torch.float64):
+def gaussian_1d(sigma, window_size, dtype=torch.float32):
+    if sigma <= 0.0:
+        return torch.ones([1], dtype=dtype)
     d = torch.arange(0, window_size, dtype=dtype) - window_size // 2
     return torch.exp(-(d ** 2) / (2.0 * float(sigma) ** 2)).to(dtype)
 
-def gaussian_4d(sigma_t, sigma_x, sigma_y, sigma_z, window_sizes, dtype=torch.float64):
+def gaussian_4d(sigma_t, sigma_x, sigma_y, sigma_z, window_sizes, dtype=torch.float32):
     wt, wx, wy, wz, = window_sizes
     gt = gaussian_1d(sigma_t, wt, dtype)
     gx = gaussian_1d(sigma_x, wx, dtype)
@@ -106,14 +108,17 @@ class BilateralFilterFunctionNdKernelEmbeddingGPU(torch.autograd.Function):
 class BilateralFilterNdKernelEmbedding(torch.nn.Module):
     def __init__(self,
                  sigma_t=0.0, sigma_x=0.0, sigma_y=0.0, sigma_z=0.0,
-                 kernel_floor=1e-6,
+                 kernel_floor=1e-6, num_phases=10,
                  hidden_width=16, hidden_layers=2, activation='tanh',
                  diff_scale=40.0, use_gpu=True, **kwargs):
 
         super().__init__()
 
         window_sizes = default_window_sizes(sigma_t, sigma_x, sigma_y, sigma_z)
+        window_sizes = (temporal_window(float(sigma_t), int(num_phases)), *window_sizes[1:])
         self.window_sizes = tuple(int(w) for w in window_sizes)
+        self.num_phases = num_phases
+
         self.sigma_t = float(sigma_t)
         self.sigma_x = float(sigma_x)
         self.sigma_y = float(sigma_y)
@@ -128,12 +133,12 @@ class BilateralFilterNdKernelEmbedding(torch.nn.Module):
         self.activation = activation_to_key(activation)
         self.diff_scale = float(diff_scale)
 
-        H = self.hidden_layers
+        H = self.hidden_width
         L = self.hidden_layers
 
         self.range_net = torch.nn.Sequential(
             torch.nn.Linear(4, H),
-            *[torch.nn.Linear(H, H) for _ in self.hidden_layers],
+            *[torch.nn.Linear(H, H) for _ in range(L)],
             torch.nn.Linear(H, 1),
         )
 
@@ -155,9 +160,9 @@ class BilateralFilterNdKernelEmbedding(torch.nn.Module):
         scale[2] = self.diff_scale
         return self.range_net[0].weight * scale
 
-    def reshaped_parameters(self):
+    def embedding_weights(self):
         first, hidden, last = self.range_net[0], self.range_net[1:-1], self.range_net[-1]
-        parts = [self.input_weights(), first.bias]
+        parts = [self.input_weights().reshape(-1), first.bias]
         if hidden:
             parts += [torch.stack([l.weight for l in hidden]).reshape(-1),
                       torch.stack([l.bias for l in hidden]).reshape(-1)]
@@ -165,7 +170,7 @@ class BilateralFilterNdKernelEmbedding(torch.nn.Module):
         return torch.cat(parts).contiguous()
 
     def parameter_groups(self, lr):
-        kernel = list(self.log_kernel)
+        kernel = [self.log_kernel]
         embedding = list(self.range_net.parameters())
 
         return [
@@ -174,22 +179,27 @@ class BilateralFilterNdKernelEmbedding(torch.nn.Module):
         ]
 
     def forward(self, x: torch.Tensor):
-        assert x.dim() == 6, 'Input must be of shape [B, C, T X, Y, Z]'
+        assert x.dim() == 6, 'Input must be of shape [B, C, T, D, H, W]'
         assert x.shape[1] == 1, 'Currently only one channel images are supported'
 
         x = x.permute(0, 1, 2, 4, 5, 3).contiguous()
-        pad_t = temporal_window(float(self.sigma_t), x.shape[2])
+
+        window_t = self.log_kernel.shape[0]
+        if window_t > x.shape[2]:
+            raise ValueError(f'temporal kernel width {window_t} exceds number of phases {x.shape[2]}, '
+                             f'built for num_phases={self.num_phases}')
+        pad_t = window_t // 2
         x = pad_circular_t(x, pad_t)
 
         kernel = self.kernel_weights().to(dtype=x.dtype)
-        embedding = self.reshaped_parameters().to(dtype=x.dtype)
+        embedding = self.embedding_weights().to(dtype=x.dtype)
 
         if self.use_gpu:
             output = BilateralFilterFunctionNdKernelEmbeddingGPU.apply(x, kernel, embedding, self.hidden_width, self.hidden_layers, self.activation, pad_t)
         else:
             raise NotImplementedError('Cpu is not supported')
 
-        output = unpad_circular(output, pad_t)
+        output = unpad_circular_t(output, pad_t)
         output = output.permute(0, 1, 2, 5, 3, 4).contiguous()
         return output
 

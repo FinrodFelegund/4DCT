@@ -4,8 +4,16 @@ import numpy as np
 from pathlib import Path
 import torch
 from utils.noise import SinogramNoise
+from utils.processing import phase_slice_stack
 import zlib
 import json
+
+class Identity(MapTransform):
+    def __init__(self, keys, allow_missing_keys = False):
+        super().__init__(keys, allow_missing_keys)
+
+    def __call__(self, data):
+        return data
     
 class OrderChannels(MapTransform):
     def __init__(self, keys, allow_missing_keys = False):
@@ -382,5 +390,52 @@ class ApplyHUOffset(MapTransform):
 
         return data
 
+class SliceStackResample(MapTransform):
+    def __init__(self, keys, allow_missing_keys = False, num_z = 3):
+        self.keys = keys
+        self.allow_missing_keys = allow_missing_keys
+        self.num_z = num_z
 
+        assert num_z % 2 == 1, 'num_z must be odd'
+
+    def __call__(self, data: Dict):
+        s = self.num_z // 2
+        for key in self.keys:
+            if key not in data:
+                if self.allow_missing_keys:
+                    continue
+                raise KeyError(f'Key {key} not in data')
+
+            x = data[key]
+            B, C, T, D, H, W = x.shape
+            if key == 'noise':
+                stack = phase_slice_stack(x, self.num_z).reshape(B, T, D, -1, H, W)[:, :, s:D - s]
+                data[key] = stack.reshape(-1, stack.shape[3], H, W)
+            
+            elif key == 'clean':
+                data[key] = x[:, :, :, s:D - s].permute(0, 2, 3, 1, 4, 5).reshape(-1, C, H, W)
+
+        return data
+
+class SliceStackCenter(MapTransform):
+    def __init__(self, keys, allow_missing_keys=False, num_z=3):
+        self.keys = keys
+        self.allow_missing_keys = allow_missing_keys
+        self.num_z = num_z
+        assert num_z % 2 == 1, 'num_z must be odd'
+
+    def __call__(self, data: Dict):
+        for key in self.keys:
+            if key not in data:
+                if self.allow_missing_keys:
+                    continue
+                raise KeyError(f'Key {key} is missing in data')
+
+            x = data[key]
+            B, C, T, D, H, W = x.shape
+            if key == 'noise':
+                data[key] = phase_slice_stack(x, self.num_z).reshape(B, T, D, -1, H, W)[:, T // 2, D // 2]
+            elif key == 'clean':
+                data[key] = x[:, :, T // 2, D // 2]
+        return data
 

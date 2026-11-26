@@ -1,0 +1,23 @@
+name: REDCNN25D_z3_t10
+model_type: Slice
+train_data: /home/dpietsch/Data/.cache/Inhouse1Processed_v3
+parameter_dir: /home/dpietsch/4DCT/parameters
+epochs: 450
+batch_size: 2
+model:
+  stages:
+  - type: redcnn25d
+    count: 1
+    params: [
+      {num_t: 10, num_z: 3, channels: 96, kernel: [5, 5], margin: 8, weight_decay: 1.0e-5, loss: huber, huber_delta_hu: 50.0}
+    ]
+optimizer:
+  class: Adam
+  learning_rates: {lr_network: 1.0e-4}
+scheduler:
+  class: CosineAnnealingLR
+  params: {eta_min: 1.0e-6, T_max: 450}
+transforms: {patch_size: [16, 64, 64], margin: [0, 8, 8], num_crops_train: 4, num_crops_validation: 1, model_type: Slice, num_z: 3}
+validate_every: 8
+subset_size: 128
+clip_grad_norm: 1.0

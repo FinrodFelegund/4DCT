@@ -1,0 +1,27 @@
+name: WGAN25D_z3_t10
+model_type: Slice
+train_data: /home/dpietsch/Data/.cache/Inhouse1Processed_v3
+parameter_dir: /home/dpietsch/4DCT/parameters
+epochs: 450
+batch_size: 2
+model:
+  stages:
+  - type: wgan
+    count: 1
+    params: [
+      {num_c: 1, num_t: 10, num_z: 3, input_size: 64, shift: 8, margin: 8}
+    ]
+optimizer:
+  class: Adam
+  learning_rates: {lr_generator: 1.0e-5, lr_discriminator: 1.0e-5}
+  params: {betas: [0.5, 0.9]}
+scheduler:
+  class: CosineAnnealingLR
+  params: {eta_min: 1.0e-6, T_max: 450}
+transforms: {patch_size: [16, 64, 64], margin: [0, 8, 8], num_crops_train: 4, num_crops_validation: 1, model_type: Slice, num_z: 3}
+validate_every: 8
+subset_size: 128
+n_critic: 4
+reg_weight: 10
+perceptual_weight: 0.1
+clip_grad_norm: 100.0

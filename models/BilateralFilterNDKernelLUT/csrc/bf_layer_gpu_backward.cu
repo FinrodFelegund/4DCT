@@ -63,7 +63,7 @@ __global__ void BilateralFilterCudaKernel4DLutBackward(const scalar_t* __restric
     }
     __syncthreads();
 
-        const int homeOffset = blockIdx.x * blockDim.x + threadIdx.x;
+    const int homeOffset = blockIdx.x * blockDim.x + threadIdx.x;
     const int batchOffset = blockIdx.y * cBatchStrideBack;
 
     const bool active = homeOffset < cColorStrideBack;
